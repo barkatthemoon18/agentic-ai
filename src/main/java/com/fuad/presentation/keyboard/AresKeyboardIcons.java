@@ -53,7 +53,7 @@ final class AresKeyboardIcons {
         });
         icon.setFill(null);
         icon.setStroke(color);
-        icon.setStrokeWidth(1.65);
+        icon.setStrokeWidth(1.3);
         icon.setStrokeLineCap(StrokeLineCap.ROUND);
         icon.setStrokeLineJoin(StrokeLineJoin.ROUND);
         double factor = size / 24;

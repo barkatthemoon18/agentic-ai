@@ -1,0 +1,158 @@
+package com.fuad.presentation.touch;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class DeferredTouchActionHandlerTest {
+
+    private DeferredTouchActionHandler deferredHandler;
+
+    @BeforeEach
+    void setUp() {
+        deferredHandler = new DeferredTouchActionHandler();
+    }
+
+    @Test
+    @DisplayName("Initial state should reject requests via unavailable handler")
+    void initialStateRejectsRequests() {
+        TouchActionRequest request = new TouchActionRequest.Shortcut(TouchActionRequest.ShortcutType.WEATHER);
+        assertFalse(deferredHandler.submit(request));
+    }
+
+    @Test
+    @DisplayName("submit should throw NullPointerException when request is null")
+    void submitNullThrowsNullPointerException() {
+        assertThrows(NullPointerException.class, () -> deferredHandler.submit(null));
+    }
+
+    @Test
+    @DisplayName("bind should throw NullPointerException when handler is null")
+    void bindNullThrowsNullPointerException() {
+        assertThrows(NullPointerException.class, () -> deferredHandler.bind(null));
+    }
+
+    @Test
+    @DisplayName("bind should throw IllegalArgumentException when attempting to bind itself")
+    void bindSelfThrowsIllegalArgumentException() {
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
+                deferredHandler.bind(deferredHandler));
+        assertEquals("Touch handler cannot bind itself", ex.getMessage());
+    }
+
+    @Test
+    @DisplayName("bind should delegate submissions to the bound handler")
+    void bindDelegatesToBoundHandler() {
+        List<TouchActionRequest> received = new ArrayList<>();
+        TouchActionHandler delegate = req -> {
+            received.add(req);
+            return true;
+        };
+
+        deferredHandler.bind(delegate);
+
+        TouchActionRequest request = new TouchActionRequest.Query("hello", TouchActionRequest.QueryContext.QUERY);
+        boolean result = deferredHandler.submit(request);
+
+        assertTrue(result);
+        assertEquals(1, received.size());
+        assertSame(request, received.get(0));
+    }
+
+    @Test
+    @DisplayName("bind should allow rebinding to a different handler")
+    void rebindingChangesDelegate() {
+        TouchActionHandler rejectingHandler = req -> false;
+        TouchActionHandler acceptingHandler = req -> true;
+
+        deferredHandler.bind(rejectingHandler);
+        TouchActionRequest request = new TouchActionRequest.QuickAction(TouchActionRequest.QuickActionType.OPEN_FILE);
+        assertFalse(deferredHandler.submit(request));
+
+        deferredHandler.bind(acceptingHandler);
+        assertTrue(deferredHandler.submit(request));
+    }
+
+    @Test
+    @DisplayName("unbind should revert to unavailable handler")
+    void unbindRevertsToUnavailable() {
+        TouchActionHandler delegate = req -> true;
+        deferredHandler.bind(delegate);
+
+        TouchActionRequest request = new TouchActionRequest.ModelControl("model", TouchActionRequest.ModelOperation.LOAD);
+        assertTrue(deferredHandler.submit(request));
+
+        deferredHandler.unbind();
+        assertFalse(deferredHandler.submit(request));
+    }
+
+    @Test
+    @DisplayName("unbind is safe to call multiple times or when not bound")
+    void unbindIsIdempotent() {
+        assertDoesNotThrow(() -> {
+            deferredHandler.unbind();
+            deferredHandler.unbind();
+        });
+
+        TouchActionRequest request = new TouchActionRequest.Shortcut(TouchActionRequest.ShortcutType.DJ_TIDAL);
+        assertFalse(deferredHandler.submit(request));
+    }
+
+    @Test
+    @DisplayName("submit should still validate null request even after binding a handler")
+    void submitNullThrowsEvenWhenBound() {
+        deferredHandler.bind(req -> true);
+        assertThrows(NullPointerException.class, () -> deferredHandler.submit(null));
+    }
+
+    @Test
+    @DisplayName("concurrent submissions, binding and unbinding should be thread safe")
+    void concurrentExecutionSafety() throws InterruptedException {
+        int threadCount = 8;
+        int operationsPerThread = 1000;
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+        CountDownLatch startLatch = new CountDownLatch(1);
+        CountDownLatch doneLatch = new CountDownLatch(threadCount);
+        AtomicInteger successCount = new AtomicInteger();
+
+        TouchActionRequest request = new TouchActionRequest.Shortcut(TouchActionRequest.ShortcutType.MCP_CATALOG);
+        TouchActionHandler acceptingHandler = req -> true;
+
+        for (int i = 0; i < threadCount; i++) {
+            final int threadId = i;
+            executor.submit(() -> {
+                try {
+                    startLatch.await();
+                    for (int j = 0; j < operationsPerThread; j++) {
+                        if (threadId == 0) {
+                            deferredHandler.bind(acceptingHandler);
+                        } else if (threadId == 1) {
+                            deferredHandler.unbind();
+                        } else {
+                            if (deferredHandler.submit(request)) {
+                                successCount.incrementAndGet();
+                            }
+                        }
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    doneLatch.countDown();
+                }
+            });
+        }
+
+        startLatch.countDown();
+        boolean completed = doneLatch.await(5, TimeUnit.SECONDS);
+        executor.shutdown();
+
+        assertTrue(completed, "Concurrent operations should complete without deadlocks");
+    }
+}

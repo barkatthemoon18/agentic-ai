@@ -4,6 +4,7 @@ import com.fuad.media.control.MediaActionExecutor;
 import com.fuad.model.runtime.LmStudioStartupCoordinator;
 import com.fuad.presentation.VisualOutput;
 import com.fuad.presentation.media.MediaWorkspaceController;
+import com.fuad.presentation.touch.DeferredTouchActionHandler;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CountDownLatch;
@@ -54,8 +55,12 @@ class AresApplicationTest {
                     fixture.voice().speechProcessor(), fixture.assistant().pipeline(), fixture.os().skill());
             order.verify(fixture.starts()).start();
             order.verify(models).startAsync();
-            verify(presentation).create(new PresentationBootstrap.Inputs(fixture.os().catalogSessions(),
-                    fixture.audio(), fixture.tools(), fixture.media()), cleanup);
+            verify(presentation).create(argThat(inputs -> inputs != null
+                    && inputs.catalogSessions() == fixture.os().catalogSessions()
+                    && inputs.audio() == fixture.audio()
+                    && inputs.tools() == fixture.tools()
+                    && inputs.media() == fixture.media()
+                    && inputs.touchActions() instanceof DeferredTouchActionHandler), eq(cleanup));
         }
         finally {
             lifecycle.close();

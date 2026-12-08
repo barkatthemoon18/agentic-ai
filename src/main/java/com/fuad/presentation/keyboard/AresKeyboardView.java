@@ -1,5 +1,13 @@
 package com.fuad.presentation.keyboard;
 
+import com.fuad.presentation.touch.TouchActionHandler;
+import com.fuad.presentation.touch.TouchActionRequest;
+import javafx.animation.Interpolator;
+import javafx.animation.KeyFrame;
+import javafx.animation.KeyValue;
+import javafx.animation.Timeline;
+import javafx.beans.property.DoubleProperty;
+import javafx.beans.property.SimpleDoubleProperty;
 import javafx.geometry.Bounds;
 import javafx.geometry.Point2D;
 import javafx.scene.AccessibleAction;
@@ -8,8 +16,6 @@ import javafx.scene.AccessibleRole;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.Node;
-import javafx.scene.canvas.Canvas;
-import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.effect.DropShadow;
@@ -30,6 +36,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
+import static com.fuad.presentation.keyboard.KeyboardVisualTokens.*;
+
 /** Contextual touch surface with optional host actions for voice and the Command Deck. */
 public final class AresKeyboardView extends Pane {
     public static final double WIDTH = 1040;
@@ -43,6 +51,8 @@ public final class AresKeyboardView extends Pane {
     private static final Color SECONDARY = Color.web("#b7d6df");
     private static final Color SOFT = Color.web("#7699a7");
     private static final Color AMBER = Color.web("#d9b06c");
+    /** Idle icons stay quieter than the selected ones. */
+    private static final Color ICON_REST = SECONDARY.deriveColor(0, 1, 1, 0.78);
     private static final double HUB_X = 158;
     private static final double HUB_Y = 216;
     private static final String[] TARGETS = {"WEB", "MUSIC", "FILE", "APPS"};
@@ -69,19 +79,31 @@ public final class AresKeyboardView extends Pane {
     private final AresKeyboardTraceLayer traces = new AresKeyboardTraceLayer();
     private final Runnable onUnmute;
     private final Runnable onFocusDeck;
+    private final TouchActionHandler touchActionHandler;
+    private final boolean previewMode;
 
     public AresKeyboardView() {
-        this(null, null);
+        this(null, null, TouchActionHandler.unavailable(), true);
     }
 
     public AresKeyboardView(Runnable onUnmute, Runnable onFocusDeck) {
+        this(onUnmute, onFocusDeck, TouchActionHandler.unavailable(), true);
+    }
+
+    public AresKeyboardView(Runnable onUnmute, Runnable onFocusDeck, TouchActionHandler touchActionHandler) {
+        this(onUnmute, onFocusDeck, touchActionHandler, false);
+    }
+
+    public AresKeyboardView(Runnable onUnmute, Runnable onFocusDeck, TouchActionHandler handler, boolean previewMode) {
         this.onUnmute = onUnmute;
         this.onFocusDeck = onFocusDeck;
+        this.touchActionHandler = Objects.requireNonNull(handler);
+        this.previewMode = previewMode;
+
         setPickOnBounds(false);
         setStyle("-fx-background-color: transparent;");
         getStylesheets().add(Objects.requireNonNull(AresKeyboardView.class.getResource("/ui/response.css"),
                 "Missing resource: /ui/response.css").toExternalForm());
-        // Contain interactive light at the panel edge while leaving the window halo free.
         traces.setClip(frameClip());
         setPrefSize(WIDTH, HEIGHT);
         setMinSize(WIDTH, HEIGHT);
@@ -189,12 +211,12 @@ public final class AresKeyboardView extends Pane {
         // The rounded background also keeps hover stable in the gaps between controls.
         frame.setPickOnBounds(false);
         getChildren().add(frame);
-        outline(new Path(new MoveTo(269, 117), new CubicCurveTo(288, 178, 288, 283, 274, 342)), 0.56, 0.9);
-        outline(new Path(new MoveTo(731, 96), new CubicCurveTo(713, 173, 713, 281, 731, 346)), 0.56, 0.9);
-        outline(new Path(new MoveTo(292, 102), new CubicCurveTo(422, 65, 574, 69, 708, 93)), 0.28, 0.7);
-        outline(new Path(new MoveTo(291, 350), new CubicCurveTo(430, 330, 571, 332, 706, 349)), 0.32, 0.7);
-        slashes(290, 378, 3, 0.42);
-        slashes(951, 383, 3, 0.42);
+        outline(new Path(new MoveTo(269, 117), new CubicCurveTo(288, 178, 288, 283, 274, 342)), 0.20, 0.9);
+        outline(new Path(new MoveTo(731, 96), new CubicCurveTo(713, 173, 713, 281, 731, 346)), 0.20, 0.9);
+        outline(new Path(new MoveTo(292, 102), new CubicCurveTo(422, 65, 574, 69, 708, 93)), 0.14, 0.7);
+        outline(new Path(new MoveTo(291, 350), new CubicCurveTo(430, 330, 571, 332, 706, 349)), 0.14, 0.7);
+        slashes(290, 378, 3, 0.18);
+        slashes(951, 383, 3, 0.18);
     }
 
     /** Keeps radial reflections and controls inside their compact compartment. */
@@ -208,7 +230,7 @@ public final class AresKeyboardView extends Pane {
 
     private void drawHeader() {
         Text title = text("ARES  //  INPUT", 84, 61, 19, CYAN, true);
-        title.setEffect(glow(6, 0.35));
+        title.setEffect(glow(4, 0.15));
         text("CONTEXTUAL", 85, 77, 9, SOFT, true);
         Circle dot = new Circle(570, 53, 3.5, voiceMuted ? AMBER : ACTIVE);
         dot.setMouseTransparent(true);
@@ -220,9 +242,9 @@ public final class AresKeyboardView extends Pane {
     }
 
     private void drawRadialCluster() {
-        radialGuide(125, 35, 323, 0.48);
-        radialGuide(64, 40, 325, 0.45);
-        radialGuide(25, -168, 176, 0.40);
+        radialGuide(125, 35, 323, GUIDE_ALPHA + 0.02);
+        radialGuide(64, 40, 325, GUIDE_ALPHA);
+        radialGuide(25, -168, 176, GUIDE_ALPHA - 0.01);
         String[] names = {"UNMUTE", "DECK", "WEATHER", "DJ", "MCP"};
         String[] ids = {"unmute", "deck", "weather", "dj", "stub"};
         double[][] angles = {{215, 264}, {267, 323}, {142, 212}, {88, 139}, {35, 85}};
@@ -233,7 +255,7 @@ public final class AresKeyboardView extends Pane {
             Point2D center = KeyboardGeometry.polar(HUB_X, HUB_Y, 94, (start + end) / 2);
             boolean active = i == 0 ? !voiceMuted : selectedShortcut.equals(ids[i]);
             addButton("mcp-" + ids[i], KeyboardGeometry.annularKey(HUB_X, HUB_Y, 68, 120, start, end),
-                    new Group(AresKeyboardIcons.icon(names[i], 25, CYAN)), center, active, () -> {
+                    new Group(AresKeyboardIcons.icon(names[i], 25, active ? CYAN : ICON_REST)), center, active, () -> {
                         switch (shortcut) {
                             case 0 -> unmute();
                             case 1 -> focusDeck();
@@ -257,18 +279,17 @@ public final class AresKeyboardView extends Pane {
             };
             addButton("nav-" + name.toLowerCase(Locale.ROOT),
                     KeyboardGeometry.annularKey(HUB_X, HUB_Y, 29, 59, middle - 40, middle + 40),
-                    new Group(AresKeyboardIcons.icon(name, 16, CYAN)), center, false, callback);
+                    new Group(AresKeyboardIcons.icon(name, 16, ICON_REST)), center, false, callback);
         }
         addButton("nav-focus", new Circle(HUB_X, HUB_Y, 22),
-                new Group(AresKeyboardIcons.icon("FOCUS", 20, CYAN)), new Point2D(HUB_X, HUB_Y), false,
+                new Group(AresKeyboardIcons.icon("FOCUS", 20, ICON_REST)), new Point2D(HUB_X, HUB_Y), false,
                 () -> { queryField.requestFocus(); queryField.positionCaret(query.length()); });
     }
 
     private void drawInput() {
         Path input = KeyboardGeometry.bowedPanel(300, 99, 394, 66, 8, 8, 8, 12);
-        panel(input, 0.9, 1.3, 7);
-        drawWave();
-        icon("QUERY", 21, 320, 133, CYAN);
+        panel(input, PANEL_ALPHA, STROKE, 0);
+        icon("QUERY", 21, 320, 133, ICON_REST);
         queryField = new TextField(query);
         queryField.setId("query-input");
         queryField.setAccessibleText("Consulta o instrucción");
@@ -302,41 +323,16 @@ public final class AresKeyboardView extends Pane {
         getChildren().add(queryField);
     }
 
-    private void drawWave() {
-        Canvas wave = new Canvas(340, 18);
-        GraphicsContext gc = wave.getGraphicsContext2D();
-        for (int line = 0; line < 5; line++) {
-            gc.setStroke(ACTIVE.deriveColor(0, 1, 1, 0.09 + line * 0.012));
-            gc.setLineWidth(0.6);
-            gc.beginPath();
-            for (int x = 0; x <= 340; x += 4) {
-                double envelope = Math.sin(Math.PI * x / 340.0);
-                double y = 9 + Math.sin(x / 40.0 + line * 0.3) * envelope * (2 + line * 0.7);
-                if (x == 0) gc.moveTo(x, y); else gc.lineTo(x, y);
-            }
-            gc.stroke();
-        }
-        wave.setLayoutX(327);
-        wave.setLayoutY(151);
-        wave.setMouseTransparent(true);
-        getChildren().add(wave);
-    }
-
     private void drawExecute() {
-        Path aura = executeShape();
-        aura.setFill(null);
-        aura.setStroke(ACTIVE.deriveColor(0, 1, 1, 0.7));
-        aura.setStrokeWidth(2.8);
-        aura.setEffect(glow(12, 0.65));
-        aura.setMouseTransparent(true);
-        getChildren().add(aura);
+        // The aura breathes inside the trace layer's clock; the key itself stays quiet.
+        getChildren().add(traces.executeAura());
         addButton("execute", executeShape(), new Group(AresKeyboardIcons.icon("EXECUTE", 29, LABEL)),
                 new Point2D(497, 202), true, this::execute);
-        outline(new Path(new MoveTo(298, 183), new CubicCurveTo(284, 194, 284, 209, 298, 221)), 0.56, 1);
-        outline(new Path(new MoveTo(696, 183), new CubicCurveTo(710, 194, 710, 209, 696, 221)), 0.56, 1);
+        outline(new Path(new MoveTo(298, 183), new CubicCurveTo(284, 194, 284, 209, 298, 221)), 0.20, 0.9);
+        outline(new Path(new MoveTo(696, 183), new CubicCurveTo(710, 194, 710, 209, 696, 221)), 0.20, 0.9);
     }
 
-    private static Path executeShape() {
+    static Path executeShape() {
         return new Path(new MoveTo(328, 180), new QuadCurveTo(497, 174, 666, 180),
                 new QuadCurveTo(672, 180, 677, 185), new LineTo(691, 199),
                 new QuadCurveTo(694, 202, 691, 205), new LineTo(677, 219),
@@ -361,9 +357,8 @@ public final class AresKeyboardView extends Pane {
                     selectedAction == i ? CYAN : SECONDARY));
             if (i == selectedAction) {
                 Line underline = new Line(-12, 21, 12, 21);
-                underline.setStroke(CYAN);
-                underline.setStrokeWidth(2);
-                underline.setEffect(glow(4, 0.6));
+                underline.setStroke(CYAN.deriveColor(0, 1, 1, 0.72));
+                underline.setStrokeWidth(1.2);
                 content.getChildren().add(underline);
             }
             addButton("action-" + ACTION_IDS[i], shape, content, new Point2D(centerX, centerY),
@@ -392,13 +387,13 @@ public final class AresKeyboardView extends Pane {
             double x = 302 + i * 100;
             double y = 309 + KeyboardGeometry.curveY(x + 45, 302, 390, 6);
             addButton("suggestion-" + i, roundedRect(x, y, 90, 31, 25),
-                    new Group(AresKeyboardIcons.icon(symbols[i], 18, CYAN)),
+                    new Group(AresKeyboardIcons.icon(symbols[i], 18, ICON_REST)),
                     new Point2D(x + 45, y + 15.5), false, () -> chooseSuggestion(suggestion));
         }
     }
 
     private void drawModels() {
-        icon("MEMORY", 22, 756, 57, CYAN);
+        icon("MEMORY", 22, 756, 57, ICON_REST);
         Text title = text("Estado LLMs", 776, 63, 18, CYAN, true);
         title.setId("llm-status-title");
         for (int i = 0; i < MODEL_NAMES.length; i++) {
@@ -408,7 +403,7 @@ public final class AresKeyboardView extends Pane {
             double y = 89 + (i / 2) * 133;
             double cx = x + 61;
             Rectangle card = roundedRect(x, y, 122, 119, 18);
-            panel(card, active ? 0.78 : 0.25, active ? 1.2 : 0.8, active ? 5 : 0);
+            panel(card, active ? ACTIVE_ALPHA : 0.18, active ? STROKE_ACTIVE : 0.8, 0);
             icon("MODEL", 28, cx, y + 26, active ? CYAN : SOFT);
             Text name = centered(MODEL_NAMES[i], cx, y + 56, 13, LABEL, true);
             name.setId("model-name-" + i);
@@ -421,8 +416,8 @@ public final class AresKeyboardView extends Pane {
             SVGPath stop = AresKeyboardIcons.icon("STOP", 12, active ? CYAN : SOFT);
             stop.setLayoutX(16);
             Rectangle thumb = roundedRect(active ? 1 : -31, -15, 30, 30, 24);
-            thumb.setFill(ACTIVE.deriveColor(0, 1, 1, active ? 0.24 : 0.08));
-            thumb.setStroke(active ? CYAN : SOFT);
+            thumb.setFill(ACTIVE.deriveColor(0, 1, 1, active ? 0.14 : 0.06));
+            thumb.setStroke(active ? CYAN.deriveColor(0, 1, 1, ACTIVE_ALPHA) : SOFT);
             thumb.setStrokeWidth(0.9);
             toggle.getChildren().addAll(thumb, play, stop);
             addButton("model-toggle-" + i, roundedRect(cx - 34, y + 75, 68, 34, 30),
@@ -436,7 +431,7 @@ public final class AresKeyboardView extends Pane {
 
     private void drawFooter() {
         feedbackIndicator = new Circle(290, 357, 2.5, CYAN);
-        feedbackIndicator.setEffect(glow(5, 0.65));
+        feedbackIndicator.setEffect(glow(4, 0.25));
         feedbackIndicator.setMouseTransparent(true);
         getChildren().add(feedbackIndicator);
         feedback = text("", 303, 361, 10, SOFT, false);
@@ -511,14 +506,41 @@ public final class AresKeyboardView extends Pane {
     }
 
     private void execute() {
-        if (query.isBlank()) {
+        final boolean accepted;
+        String text = query.strip();
+
+        if (text.isEmpty()) {
             feedbackMessage = "Escribe una consulta o elige una sugerencia";
             updateFeedback();
             queryField.requestFocus();
             return;
         }
-        feedbackMessage = "DEMO // " + TARGETS[selectedAction] + " · " + query.strip();
+        if (previewMode) {
+            feedbackMessage = "DEMO // " + TARGETS[selectedAction] + " · " + text;
+            updateFeedback();
+            return;
+        }
+
+        TouchActionRequest.Query request = new TouchActionRequest.Query(text, queryContext());
+        try {
+            accepted = touchActionHandler.submit(request);
+        }
+        catch (RuntimeException e) {
+            feedbackMessage = "No se pudo enviar la solicitud";
+            updateFeedback();
+            return;
+        }
+        feedbackMessage = accepted ? "Solicitud aceptada // " + TARGETS[selectedAction] : "Touch Pipeline // no disponible";
         updateFeedback();
+    }
+
+    private TouchActionRequest.QueryContext queryContext() {
+        return switch (mode) {
+            case QUERY -> TouchActionRequest.QueryContext.QUERY;
+            case MEDIA -> TouchActionRequest.QueryContext.MEDIA;
+            case FILES -> TouchActionRequest.QueryContext.FILES;
+            case SYSTEM -> TouchActionRequest.QueryContext.SYSTEM;
+        };
     }
 
     private void home() {
@@ -547,12 +569,12 @@ public final class AresKeyboardView extends Pane {
             traces.pulseAt(center);
             click.run();
         };
-        Paint fill = surfaceFill(active);
-        Color stroke = CYAN.deriveColor(0, 1, 1, active ? 1 : 0.60);
-        shape.setFill(fill);
-        shape.setStroke(stroke);
-        shape.setStrokeWidth(active ? 1.8 : 1.0);
-        shape.setEffect(glow(active ? 13 : 3, active ? 0.55 : 0.14));
+        // Hover and focus fade in and out over a fraction of a second, like the core's gentle transitions.
+        DoubleProperty highlight = new SimpleDoubleProperty(0);
+        Timeline fade = new Timeline();
+        Runnable paint = () -> paintButton(shape, active, highlight.get());
+        highlight.addListener((observable, previous, next) -> paint.run());
+        paint.run();
         content.setLayoutX(center.getX());
         content.setLayoutY(center.getY());
         content.setMouseTransparent(true);
@@ -585,9 +607,10 @@ public final class AresKeyboardView extends Pane {
         Tooltip.install(button, tooltip);
         Runnable resting = () -> {
             boolean highlighted = button.isHover() || button.isFocused();
-            shape.setFill(highlighted ? surfaceFill(true) : fill);
-            shape.setStroke(highlighted ? LABEL : stroke);
-            shape.setEffect(glow(highlighted ? 16 : active ? 13 : 3, highlighted ? 0.7 : active ? 0.55 : 0.14));
+            fade.stop();
+            fade.getKeyFrames().setAll(new KeyFrame(Duration.seconds(HOVER_SECONDS),
+                    new KeyValue(highlight, highlighted ? 1.0 : 0.0, Interpolator.EASE_BOTH)));
+            fade.playFromStart();
         };
         button.setOnMouseEntered(event -> {
             resting.run();
@@ -602,9 +625,12 @@ public final class AresKeyboardView extends Pane {
             }
         });
         button.setOnMousePressed(event -> {
-            if (event.getButton() == MouseButton.PRIMARY) shape.setFill(ACTIVE.deriveColor(0, 1, 1, 0.24));
+            if (event.getButton() == MouseButton.PRIMARY) shape.setFill(ACTIVE.deriveColor(0, 1, 1, 0.23));
         });
-        button.setOnMouseReleased(event -> resting.run());
+        button.setOnMouseReleased(event -> {
+            paint.run();
+            resting.run();
+        });
         button.setOnMouseClicked(event -> {
             if (event.getButton() == MouseButton.PRIMARY) {
                 button.requestFocus();
@@ -662,15 +688,40 @@ public final class AresKeyboardView extends Pane {
         shape.setFill(surfaceFill(false));
         shape.setStroke(CYAN.deriveColor(0, 1, 1, opacity));
         shape.setStrokeWidth(strokeWidth);
-        if (halo > 0) shape.setEffect(glow(halo, 0.45));
+        if (halo > 0) shape.setEffect(glow(halo, 0.18));
         shape.setMouseTransparent(true);
         getChildren().add(shape);
     }
 
     private static Paint surfaceFill(boolean active) {
-        return new LinearGradient(0, 0, 0, 1, true, CycleMethod.NO_CYCLE,
-                new Stop(0, active ? ACTIVE.deriveColor(0, 1, 1, 0.16) : Color.web("#071c29")),
-                new Stop(1, Color.web("#04101b")));
+        Color[] colors = surfaceColors(active);
+        return gradient(colors[0], colors[1]);
+    }
+
+    /** Resting surfaces are nearly flat, like .core-panel; active ones take a faint cyan wash. */
+    private static Color[] surfaceColors(boolean active) {
+        return active
+                ? new Color[]{ACTIVE.deriveColor(0, 1, 1, 0.16), ACTIVE.deriveColor(0, 1, 1, 0.10)}
+                : new Color[]{PANEL_TOP, PANEL_BOTTOM};
+    }
+
+    private static Paint gradient(Color top, Color bottom) {
+        return new LinearGradient(0, 0, 0, 1, true, CycleMethod.NO_CYCLE, new Stop(0, top), new Stop(1, bottom));
+    }
+
+    /** {@code highlight} blends the resting look (0) into the hovered or focused look (1). */
+    private static void paintButton(Shape shape, boolean active, double highlight) {
+        Color[] rest = surfaceColors(active);
+        Color[] lit = surfaceColors(true);
+        shape.setFill(gradient(rest[0].interpolate(lit[0], highlight), rest[1].interpolate(lit[1], highlight)));
+        double restAlpha = active ? ACTIVE_ALPHA : OUTLINE_ALPHA;
+        shape.setStroke(CYAN.deriveColor(0, 1, 1, restAlpha + (HOVER_ALPHA - restAlpha) * highlight));
+        shape.setStrokeWidth(active ? STROKE_ACTIVE : STROKE);
+        double restRadius = active ? ACTIVE_GLOW_RADIUS : 0;
+        double restGlow = active ? ACTIVE_GLOW_ALPHA : 0;
+        double radius = restRadius + (HOVER_GLOW_RADIUS - restRadius) * highlight;
+        double glow = restGlow + (HOVER_GLOW_ALPHA - restGlow) * highlight;
+        shape.setEffect(radius < 0.5 ? null : glow(radius, glow));
     }
 
     private void radialGuide(double radius, double start, double end, double opacity) {

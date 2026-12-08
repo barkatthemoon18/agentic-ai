@@ -3,6 +3,7 @@ package com.fuad.bootstrap;
 import com.fuad.model.runtime.LmStudioStartupCoordinator;
 import com.fuad.presentation.core.AssistantVisualStateStore;
 import com.fuad.presentation.core.RuntimeStatusCoordinator;
+import com.fuad.presentation.touch.DeferredTouchActionHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -46,8 +47,9 @@ public final class AresApplication {
             var os = assistant.createOs();
             var tools = presentation.createTools(cleanup);
             var mediaController = media.create(cleanup);
-            var visuals = presentation.create(new PresentationBootstrap.Inputs(
-                    os.catalogSessions(), audioResources, tools, mediaController), cleanup);
+            var touchActions = new DeferredTouchActionHandler();
+            var visuals = presentation.create(new PresentationBootstrap.Inputs(os.catalogSessions(), audioResources,
+                    tools, mediaController, touchActions), cleanup);
             var interaction = presentation.createInteraction(visuals, tools, cleanup);
             LmStudioStartupCoordinator modelRuntime = models.get();
             cleanup.register(ResourceCleanup.Resource.MODEL_RUNTIME, modelRuntime);

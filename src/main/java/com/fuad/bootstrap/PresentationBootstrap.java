@@ -30,6 +30,7 @@ import com.fuad.presentation.tools.DeferredToolsActionHandler;
 import com.fuad.presentation.tools.MoreToolsBrowser;
 import com.fuad.presentation.tools.ToolsWorkspaceConfig;
 import com.fuad.presentation.tools.ToolsWorkspaceConfigLoader;
+import com.fuad.presentation.touch.TouchActionHandler;
 import com.fuad.speech.SpeechProcessingService;
 import com.fuad.telemetry.gpu.nvidia.NvidiaGpuTelemetryProvider;
 import com.fuad.telemetry.host.oshi.OshiHostTelemetryProvider;
@@ -56,7 +57,7 @@ final class PresentationBootstrap {
                                  MoreToolsBrowser moreTools) { }
     record DisplayBindings(InteractionDisplayResolver interaction, OverlayDisplayResolver overlay) { }
     record Inputs(CatalogSessionStore catalogSessions, AudioBootstrap.AudioResources audio,
-                  ToolsComponents tools, MediaWorkspaceController media) { }
+                  ToolsComponents tools, MediaWorkspaceController media, TouchActionHandler touchActions) { }
 
     ToolsComponents createTools(ResourceCleanup cleanup) {
         PowershellSession terminal = new PowershellSession();
@@ -126,7 +127,7 @@ final class PresentationBootstrap {
     JavaFxCoreVisual createCore(Inputs inputs, JavaFxRuntime runtime, DisplayBindings displays) {
         return new JavaFxCoreVisual(runtime, displays.interaction(), inputs.audio().signals()::current,
                 inputs.audio().input(), inputs.tools().actions(), inputs.tools().more(), inputs.tools().config(),
-                inputs.media()::current, inputs.media(), inputs.tools().terminal());
+                inputs.media()::current, inputs.media(), inputs.tools().terminal(), inputs.touchActions());
     }
 
     InteractionComponents createInteraction(PresentationComponents presentation, ToolsComponents tools,

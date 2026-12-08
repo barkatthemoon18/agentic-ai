@@ -15,6 +15,7 @@ import com.fuad.presentation.tools.ToolsActionHandler;
 import com.fuad.presentation.interaction.InteractionDisplayResolver;
 import com.fuad.presentation.interaction.ResolvedInteractionDisplay;
 import com.fuad.presentation.tools.ToolsWorkspaceConfig;
+import com.fuad.presentation.touch.TouchActionHandler;
 import com.fuad.terminal.PowershellSession;
 import com.fuad.view.CoreDashboardView;
 import javafx.geometry.Rectangle2D;
@@ -64,6 +65,15 @@ public class JavaFxCoreVisual implements CoreVisual, InteractionLifecycleListene
                             Supplier<VoiceSignalSnapshot> voiceSignalSupplier, VoiceInputController voiceInputController,
                             ToolsActionHandler toolsActionHandler, MoreToolsHandler moreToolsHandler, ToolsWorkspaceConfig toolsConfig,
                             Supplier<MediaWorkspaceSnapshot> mediaSnapshotSupplier, MediaActionHandler mediaActionHandler, PowershellSession terminalSession) {
+        this(javaFxRuntime, interactionDisplayResolver, voiceSignalSupplier, voiceInputController, toolsActionHandler,
+                moreToolsHandler, toolsConfig, mediaSnapshotSupplier, mediaActionHandler, terminalSession, TouchActionHandler.unavailable());
+    }
+
+    public JavaFxCoreVisual(JavaFxRuntime javaFxRuntime, InteractionDisplayResolver interactionDisplayResolver,
+                            Supplier<VoiceSignalSnapshot> voiceSignalSupplier, VoiceInputController voiceInputController,
+                            ToolsActionHandler toolsActionHandler, MoreToolsHandler moreToolsHandler, ToolsWorkspaceConfig toolsConfig,
+                            Supplier<MediaWorkspaceSnapshot> mediaSnapshotSupplier, MediaActionHandler mediaActionHandler,
+                            PowershellSession terminalSession, TouchActionHandler touchActionHandler) {
         this.javaFxRuntime = Objects.requireNonNull(javaFxRuntime);
         this.interactionDisplayResolver =  Objects.requireNonNull(interactionDisplayResolver);
         this.voiceSignalSupplier = Objects.requireNonNull(voiceSignalSupplier);
@@ -74,11 +84,13 @@ public class JavaFxCoreVisual implements CoreVisual, InteractionLifecycleListene
         this.mediaSnapshotSupplier = Objects.requireNonNull(mediaSnapshotSupplier);
         this.mediaActionHandler = Objects.requireNonNull(mediaActionHandler);
         this.terminalSession = Objects.requireNonNull(terminalSession);
+        Objects.requireNonNull(touchActionHandler);
 
         javaFxRuntime.runAndWait(() -> {
             createStage();
             try {
-                keyboardOverlay = new AresKeyboardOverlay(javaFxRuntime, voiceInputController, this::focusCommandDeck);
+                keyboardOverlay = new AresKeyboardOverlay(javaFxRuntime, voiceInputController, this::focusCommandDeck,
+                        touchActionHandler);
             }
             catch (RuntimeException | LinkageError e) {
                 LOGGER.warn("Keyboard overlay unavailable; ARES continues normally", e);

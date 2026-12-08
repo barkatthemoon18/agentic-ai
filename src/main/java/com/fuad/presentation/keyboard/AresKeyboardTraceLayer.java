@@ -5,7 +5,6 @@ import javafx.beans.value.ChangeListener;
 import javafx.geometry.Point2D;
 import javafx.scene.Group;
 import javafx.scene.Scene;
-import javafx.scene.effect.DropShadow;
 import javafx.scene.effect.GaussianBlur;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.CycleMethod;
@@ -14,7 +13,6 @@ import javafx.scene.paint.Stop;
 import javafx.scene.shape.ArcTo;
 import javafx.scene.shape.Arc;
 import javafx.scene.shape.ArcType;
-import javafx.scene.shape.Circle;
 import javafx.scene.shape.CubicCurveTo;
 import javafx.scene.shape.Ellipse;
 import javafx.scene.shape.LineTo;
@@ -23,6 +21,7 @@ import javafx.scene.shape.MoveTo;
 import javafx.scene.shape.Path;
 import javafx.scene.shape.PathElement;
 import javafx.scene.shape.StrokeLineCap;
+import javafx.scene.transform.Rotate;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javafx.util.Duration;
@@ -32,8 +31,15 @@ import java.util.List;
 import java.util.function.DoubleFunction;
 import java.util.function.Supplier;
 
+import static com.fuad.presentation.keyboard.KeyboardVisualTokens.AURA_RAD_PER_SECOND;
+import static com.fuad.presentation.keyboard.KeyboardVisualTokens.WAVE_RAD_PER_SECOND;
+
 /**
- * Engraved curves with independently timed light trails and touch feedback.
+ * Engraved curves with slow, independently timed light trails and soft touch feedback.
+ *
+ * <p>Motion follows the Command Deck core: gentle sinusoidal breathing, eased sweeps and exponential
+ * smoothing. Every animated value derives from {@code elapsedSeconds} and fixed seeds so live rendering
+ * and exported frames stay identical.
  */
 final class AresKeyboardTraceLayer extends Group {
     private static final Color ETCH = Color.web("#7699a7");
@@ -42,10 +48,35 @@ final class AresKeyboardTraceLayer extends Group {
     private static final double HUB_X = 158;
     private static final double HUB_Y = 216;
     private static final double COMMUNICATION_BASELINE = 374;
+
+    /** Engraved curves are drawn at this fraction of their nominal opacity. */
+    private static final double ENGRAVING_SCALE = 0.60;
+    /** A reflection breathes once every {@code interval * REFLECTION_PERIOD_SCALE} seconds. */
+    private static final double REFLECTION_PERIOD_SCALE = 1.25;
+    private static final double REFLECTION_PEAK = 0.38;
+    /** Sweeps run roughly 1.6 times less often and last 3.8 to 5.5 seconds. */
+    private static final double TRAIL_INTERVAL_SCALE = 1.6;
+    private static final double TRAIL_MIN_SECONDS = 3.8;
+    private static final double TRAIL_MAX_SECONDS = 5.5;
+    private static final double TRAIL_PEAK = 0.50;
+    private static final double TRAIL_TRIGGER_SECONDS = 2.4;
+    private static final double TRAIL_RETRIGGER_SECONDS = 1.2;
+    private static final double TOUCH_SECONDS = 1.4;
+    private static final double POINTER_HALO_OPACITY = 0.08;
+    private static final double POINTER_SMOOTHING_SECONDS = 0.25;
+    private static final double WAVE_LEFT = 327;
+    private static final double WAVE_WIDTH = 340;
+    private static final double WAVE_BASELINE = 160;
+    private static final double WAVE_AMPLITUDE = 2.0;
+    private static final int WAVE_POINTS = 72;
+
     private final List<Glimmer> glimmers = new ArrayList<>();
     private final List<LightTrail> trails = new ArrayList<>();
     private final List<TouchPulse> pulses = new ArrayList<>();
-    private final Ellipse pointerHalo = new Ellipse(30, 20);
+    private final List<Rotor> rotors = new ArrayList<>();
+    private final Ellipse pointerHalo = new Ellipse(44, 30);
+    private final Path inputWave = new Path();
+    private final Path executeAura = AresKeyboardView.executeShape();
     private final Group communicationBars = new Group();
     private final List<Line> bars = new ArrayList<>();
     private final ChangeListener<Window> windowListener = (observable, previous, next) -> attachWindow(next);
@@ -57,15 +88,20 @@ final class AresKeyboardTraceLayer extends Group {
     private double elapsedSeconds;
     private long lastFrame;
     private Point2D pointer;
+    private Point2D haloTarget;
+    private double haloTargetOpacity;
     private int nextPulse;
     private final AnimationTimer timer = new AnimationTimer() {
         @Override
         public void handle(long now) {
+            double delta = 0;
             if (lastFrame != 0) {
-                elapsedSeconds += (now - lastFrame) / 1_000_000_000.0;
+                delta = (now - lastFrame) / 1_000_000_000.0;
+                elapsedSeconds += delta;
             }
             lastFrame = now;
             updateReflections();
+            smoothPointerHalo(delta);
         }
     };
 
@@ -75,7 +111,9 @@ final class AresKeyboardTraceLayer extends Group {
         drawEngravings();
         drawReflections();
         drawLightTrails();
+        drawInputWave();
         drawInteractionLights();
+        drawExecuteAura();
         drawCommunicationBars();
         updateReflections();
         sceneProperty().addListener((observable, previous, next) -> attachScene(next));
@@ -112,16 +150,30 @@ final class AresKeyboardTraceLayer extends Group {
         return communicationBars;
     }
 
+    /** A sibling of this layer so the primary key can place it beneath its own surface. */
+    Path executeAura() {
+        return executeAura;
+    }
+
     void respondToPointer(Point2D position) {
         pointer = position;
-        pointerHalo.setCenterX(position.getX());
-        pointerHalo.setCenterY(position.getY());
-        pointerHalo.setOpacity(0.20);
+        haloTarget = position;
+        haloTargetOpacity = POINTER_HALO_OPACITY;
+        if (!running || pointerHalo.getOpacity() < 0.005) {
+            pointerHalo.setCenterX(position.getX());
+            pointerHalo.setCenterY(position.getY());
+        }
+        if (!running) {
+            pointerHalo.setOpacity(haloTargetOpacity);
+        }
     }
 
     void clearPointer() {
         pointer = null;
-        pointerHalo.setOpacity(0);
+        haloTargetOpacity = 0;
+        if (!running) {
+            pointerHalo.setOpacity(0);
+        }
     }
 
     void highlightAt(Point2D position) {
@@ -134,7 +186,7 @@ final class AresKeyboardTraceLayer extends Group {
                 closest = trail;
             }
         }
-        if (closest != null && elapsedSeconds - closest.triggeredAt > 0.45) {
+        if (closest != null && elapsedSeconds - closest.triggeredAt > TRAIL_RETRIGGER_SECONDS) {
             closest.triggeredAt = elapsedSeconds;
         }
         updateReflections();
@@ -163,17 +215,18 @@ final class AresKeyboardTraceLayer extends Group {
         etchedArc(127, 100, 126, 0.17);
         etchedArc(124, 147, 205, 0.37);
         etchedArc(127, 157, 193, 0.17);
-        etchedArc(64, 219, 265, 0.42);
-        etchedArc(62, 230, 258, 0.18);
-        etchedArc(64, 273, 319, 0.43);
-        etchedArc(64, 37, 79, 0.35);
-        etchedArc(64, 92, 133, 0.39);
-        etchedArc(62, 100, 128, 0.17);
-        etchedArc(64, 148, 207, 0.30);
-        etchedArc(25, 218, 265, 0.28);
-        etchedArc(25, 275, 322, 0.26);
-        etchedArc(25, 38, 83, 0.24);
-        etchedArc(25, 95, 135, 0.23);
+
+        // The two inner gutters drift a few degrees, like the slow rings of the Command Deck core.
+        Group middle = rotor(4.0, 26.0, 0.0);
+        middle.getChildren().addAll(
+                etchPath(0.42, arc(64, 219, 265)), etchPath(0.18, arc(62, 230, 258)),
+                etchPath(0.43, arc(64, 273, 319)), etchPath(0.35, arc(64, 37, 79)),
+                etchPath(0.39, arc(64, 92, 133)), etchPath(0.17, arc(62, 100, 128)),
+                etchPath(0.30, arc(64, 148, 207)));
+        Group hub = rotor(-3.0, 20.0, 1.3);
+        hub.getChildren().addAll(
+                etchPath(0.28, arc(25, 218, 265)), etchPath(0.26, arc(25, 275, 322)),
+                etchPath(0.24, arc(25, 38, 83)), etchPath(0.23, arc(25, 95, 135)));
 
         // Small notches occupy the ring gutter, away from the touch targets.
         for (double angle : new double[]{225, 227, 229, 279, 281, 283, 105, 107, 109}) {
@@ -201,6 +254,20 @@ final class AresKeyboardTraceLayer extends Group {
         etch(0.20, new MoveTo(590, 376), new CubicCurveTo(635, 373, 675, 378, 699, 386));
     }
 
+    /**
+     * A fixed, clipped holder keeps the radial compartment still while its content oscillates.
+     */
+    private Group rotor(double amplitude, double period, double phase) {
+        Rotate rotate = new Rotate(0, HUB_X, HUB_Y);
+        Group moving = new Group();
+        moving.getTransforms().add(rotate);
+        Group holder = new Group(moving);
+        holder.setClip(AresKeyboardView.radialClip());
+        getChildren().add(holder);
+        rotors.add(new Rotor(rotate, amplitude, period, phase));
+        return moving;
+    }
+
     private void drawReflections() {
         // Each local reflection stays in place; only its light intensity changes.
         arcReflection(124, 226, 240, 0.4, 6.3, 17, 0.96);
@@ -217,7 +284,7 @@ final class AresKeyboardTraceLayer extends Group {
     }
 
     private void drawLightTrails() {
-        // Short, offset sweeps follow the etched arcs instead of flashing the whole panel.
+        // Long, soft sweeps follow the etched arcs instead of flashing the whole panel.
         orbitTrail(129, 215, 260, 0.2, 6.1, 211);
         orbitTrail(129, 267, 321, 2.4, 7.7, 223);
         orbitTrail(129, 144, 208, 1.2, 8.3, 227);
@@ -256,17 +323,17 @@ final class AresKeyboardTraceLayer extends Group {
         Path track = geometry.get();
         track.setStroke(LIGHT);
         track.setStrokeWidth(0.55);
-        track.setOpacity(0.13);
+        track.setOpacity(0.06);
+        // A long, faint tail and a shorter, brighter body make the sweep fade out behind its head.
         Path halo = geometry.get();
-        halo.setStroke(ACTIVE);
-        halo.setStrokeWidth(3.6);
-        halo.setEffect(new GaussianBlur(4.5));
+        halo.setStroke(ACTIVE.deriveColor(0, 1, 1, 0.55));
+        halo.setStrokeWidth(2.0);
+        halo.setEffect(new GaussianBlur(6));
+        halo.setOpacity(0.7);
         Path core = geometry.get();
-        core.setStroke(LIGHT.interpolate(Color.WHITE, 0.27));
-        core.setStrokeWidth(1.1);
-        Circle spark = new Circle(1.45, Color.web("#d7fbff"));
-        spark.setEffect(new DropShadow(7, ACTIVE));
-        Group light = new Group(halo, core, spark);
+        core.setStroke(LIGHT);
+        core.setStrokeWidth(0.8);
+        Group light = new Group(halo, core);
         light.setId("keyboard-trail-" + seed);
         light.setOpacity(0);
         if (radial) {
@@ -274,23 +341,45 @@ final class AresKeyboardTraceLayer extends Group {
             light.setClip(AresKeyboardView.radialClip());
         }
         getChildren().addAll(track, light);
-        trails.add(new LightTrail(light, halo, core, spark, pointAt, first, interval, seed));
+        trails.add(new LightTrail(light, halo, core, pointAt, first, interval * TRAIL_INTERVAL_SCALE, seed));
+    }
+
+    private void drawInputWave() {
+        // Idle waveform of the query field, drawn like the core's: two summed sines under a sine envelope.
+        inputWave.setId("keyboard-input-wave");
+        inputWave.setFill(null);
+        inputWave.setStroke(ACTIVE.deriveColor(0, 1, 1, 0.30));
+        inputWave.setStrokeWidth(0.8);
+        inputWave.setStrokeLineCap(StrokeLineCap.ROUND);
+        inputWave.getElements().add(new MoveTo(WAVE_LEFT, WAVE_BASELINE));
+        for (int i = 1; i <= WAVE_POINTS; i++) {
+            inputWave.getElements().add(new LineTo(WAVE_LEFT + WAVE_WIDTH * i / WAVE_POINTS, WAVE_BASELINE));
+        }
+        getChildren().add(inputWave);
+    }
+
+    private void drawExecuteAura() {
+        executeAura.setId("keyboard-execute-aura");
+        executeAura.setFill(null);
+        executeAura.setStroke(ACTIVE);
+        executeAura.setStrokeWidth(3.0);
+        executeAura.setEffect(new GaussianBlur(4));
+        executeAura.setMouseTransparent(true);
     }
 
     private void drawInteractionLights() {
         pointerHalo.setId("keyboard-pointer-halo");
         pointerHalo.setFill(ACTIVE);
-        pointerHalo.setEffect(new GaussianBlur(18));
+        pointerHalo.setEffect(new GaussianBlur(28));
         pointerHalo.setOpacity(0);
         getChildren().add(pointerHalo);
         // Reuse a bounded pool so repeated touches do not accumulate nodes or timers.
         for (int i = 0; i < 4; i++) {
             Arc outer = pulseArc(22, 126);
             Arc inner = pulseArc(202, 94);
-            inner.setStrokeWidth(0.8);
+            inner.setStrokeWidth(0.6);
             Group light = new Group(outer, inner);
             light.setId("keyboard-touch-pulse-" + i);
-            light.setEffect(new DropShadow(6, ACTIVE));
             light.setOpacity(0);
             getChildren().add(light);
             pulses.add(new TouchPulse(light, outer, inner));
@@ -302,7 +391,7 @@ final class AresKeyboardTraceLayer extends Group {
         arc.setType(ArcType.OPEN);
         arc.setFill(null);
         arc.setStroke(LIGHT);
-        arc.setStrokeWidth(1.25);
+        arc.setStrokeWidth(0.9);
         arc.setStrokeLineCap(StrokeLineCap.ROUND);
         return arc;
     }
@@ -312,7 +401,6 @@ final class AresKeyboardTraceLayer extends Group {
         communicationBars.setManaged(false);
         communicationBars.setMouseTransparent(true);
         communicationBars.setAccessibleText("Espera de comunicación");
-        communicationBars.setEffect(new DropShadow(5, ACTIVE.deriveColor(0, 1, 1, 0.55)));
         for (int i = 0; i < 27; i++) {
             double x = AresKeyboardView.WIDTH / 2 + (i - 13) * 3.5;
             Line bar = new Line(x, COMMUNICATION_BASELINE, x, COMMUNICATION_BASELINE);
@@ -328,12 +416,12 @@ final class AresKeyboardTraceLayer extends Group {
     private void arcReflection(double radius, double start, double end, double first, double interval,
                                long seed, double peak) {
         Path halo = path(arc(radius, start, end));
-        halo.setStroke(ACTIVE.deriveColor(0, 1, 1, 0.64));
+        halo.setStroke(ACTIVE.deriveColor(0, 1, 1, 0.5));
         halo.setStrokeWidth(2.1);
-        halo.setEffect(new GaussianBlur(4));
+        halo.setEffect(new GaussianBlur(6));
         Path core = path(arc(radius, start, end));
         core.setStroke(edgeLight());
-        core.setStrokeWidth(0.95);
+        core.setStrokeWidth(0.9);
         Group light = new Group(halo, core);
         light.setClip(AresKeyboardView.radialClip());
         addGlimmer(light, first, interval, seed, peak);
@@ -342,8 +430,8 @@ final class AresKeyboardTraceLayer extends Group {
     private void seamReflection(double x, double y, double radius, double slope, double first, double interval,
                                 long seed, double peak) {
         Ellipse haze = new Ellipse(x, y, radius, 2.2);
-        haze.setFill(ACTIVE.deriveColor(0, 1, 1, 0.65));
-        haze.setEffect(new GaussianBlur(8));
+        haze.setFill(ACTIVE.deriveColor(0, 1, 1, 0.5));
+        haze.setEffect(new GaussianBlur(10));
         haze.setRotate(Math.toDegrees(Math.atan(slope)));
         Path core = path(new MoveTo(x - radius * 0.73, y - radius * 0.73 * slope),
                 new CubicCurveTo(x - radius * 0.25, y - 1.8 - radius * 0.25 * slope,
@@ -366,24 +454,20 @@ final class AresKeyboardTraceLayer extends Group {
             double age = elapsedSeconds - glimmer.first();
             double intensity = 0;
             if (age >= 0) {
-                long event = (long) Math.floor(age / glimmer.interval());
-                double local = age % glimmer.interval();
-                double onset = event == 0 ? 0 : 0.8 + noise(glimmer.seed(), event) * (glimmer.interval() - 4.5);
-                double duration = 0.75 + noise(glimmer.seed() + 13, event) * 1.15;
-                double progress = (local - onset) / duration;
-                if (progress >= 0 && progress < 1) {
-                    // A soft, brief arrival and a longer fading reflection, followed by darkness.
-                    double attack = Math.min(1, progress / 0.22);
-                    attack = attack * attack * (3 - 2 * attack);
-                    double decay = 1 - Math.max(0, (progress - 0.22) / 0.78);
-                    intensity = attack * decay * decay;
-                }
+                // A symmetric cosine breath: no abrupt arrival, and each cycle peaks at its own strength.
+                double period = glimmer.interval() * REFLECTION_PERIOD_SCALE;
+                long cycle = (long) Math.floor(age / period);
+                double breath = 0.5 - 0.5 * Math.cos(2 * Math.PI * (age % period) / period);
+                intensity = Math.pow(breath, 1.5) * (0.55 + 0.45 * noise(glimmer.seed(), cycle));
             }
-            glimmer.light().setOpacity(intensity * glimmer.peak());
+            glimmer.light().setOpacity(intensity * glimmer.peak() * REFLECTION_PEAK);
         }
         updateLightTrails();
         updateTouchPulses();
         updateCommunicationBars();
+        updateRotors();
+        updateInputWave();
+        updateExecuteAura();
     }
 
     private void updateLightTrails() {
@@ -392,61 +476,99 @@ final class AresKeyboardTraceLayer extends Group {
             double progress = -1;
             if (age >= 0) {
                 long event = (long) Math.floor(age / trail.interval);
-                double onset = event == 0 ? 0 : noise(trail.seed, event) * (trail.interval - 3.2);
-                double duration = 1.65 + noise(trail.seed + 19, event) * 0.95;
+                double slack = Math.max(0, trail.interval - TRAIL_MAX_SECONDS - 0.7);
+                double onset = event == 0 ? 0 : noise(trail.seed, event) * slack;
+                double duration = TRAIL_MIN_SECONDS
+                        + noise(trail.seed + 19, event) * (TRAIL_MAX_SECONDS - TRAIL_MIN_SECONDS);
                 progress = (age % trail.interval - onset) / duration;
             }
             double interactionAge = elapsedSeconds - trail.triggeredAt;
-            if (interactionAge >= 0 && interactionAge < 1.35) {
-                progress = interactionAge / 1.35;
+            if (interactionAge >= 0 && interactionAge < TRAIL_TRIGGER_SECONDS) {
+                progress = interactionAge / TRAIL_TRIGGER_SECONDS;
             }
             if (progress < 0 || progress >= 1) {
                 trail.light.setOpacity(0);
                 continue;
             }
             double proximity = pointer == null ? 0 : Math.max(0, 1 - trail.distanceTo(pointer) / 160);
-            trail.light.setOpacity(Math.pow(Math.sin(Math.PI * progress), 0.6) * (0.76 + 0.24 * proximity));
-            double offset = trail.dashLength - progress * (trail.length + trail.dashLength);
-            trail.halo.setStrokeDashOffset(offset);
-            trail.core.setStrokeDashOffset(offset);
-            double headDistance = progress * (trail.length + trail.dashLength) - trail.dashLength * 0.18;
-            Point2D head = trail.pointAtDistance(Math.clamp(headDistance, 0, trail.length));
-            trail.spark.setCenterX(head.getX());
-            trail.spark.setCenterY(head.getY());
+            trail.light.setOpacity(Math.pow(Math.sin(Math.PI * progress), 1.5) * TRAIL_PEAK
+                    * (0.76 + 0.24 * proximity));
+            // Cosine easing: the head accelerates and settles gently along the etched curve.
+            double eased = 0.5 - 0.5 * Math.cos(Math.PI * progress);
+            double head = eased * (trail.length + trail.haloDash);
+            trail.halo.setStrokeDashOffset(trail.haloDash - head);
+            trail.core.setStrokeDashOffset(trail.coreDash - head);
         }
     }
 
     private void updateTouchPulses() {
         for (TouchPulse pulse : pulses) {
-            double progress = (elapsedSeconds - pulse.startedAt) / 0.85;
+            double progress = (elapsedSeconds - pulse.startedAt) / TOUCH_SECONDS;
             if (progress < 0 || progress >= 1) {
                 pulse.light.setOpacity(0);
                 continue;
             }
-            double eased = 1 - Math.pow(1 - progress, 2);
+            double eased = 1 - Math.pow(1 - progress, 3);
             double radius = 11 + 35 * eased;
             pulse.outer.setRadiusX(radius);
             pulse.outer.setRadiusY(radius * 0.72);
             pulse.inner.setRadiusX(radius * 0.72);
             pulse.inner.setRadiusY(radius * 0.53);
-            pulse.light.setRotate(progress * 48);
-            pulse.light.setOpacity((1 - progress) * 0.72);
+            pulse.light.setRotate(progress * 12);
+            pulse.light.setOpacity((1 - progress) * 0.38);
         }
     }
 
     private void updateCommunicationBars() {
-        // A slow breath and offset ripples suggest standby, without imitating live audio.
-        double breath = 0.5 + 0.5 * Math.sin(elapsedSeconds * 1.12);
+        // A slow breath (about ten seconds a cycle) and offset ripples suggest standby, not live audio.
+        double breath = 0.5 + 0.5 * Math.sin(elapsedSeconds * 0.6);
         for (int i = 0; i < bars.size(); i++) {
             double envelope = Math.exp(-Math.pow((i - 13) / 7.2, 2));
-            double ripple = 0.5 + 0.5 * Math.sin(i * 0.71 - elapsedSeconds * 2.1)
-                    * Math.cos(i * 0.23 + elapsedSeconds * 0.47);
+            double ripple = 0.5 + 0.5 * Math.sin(i * 0.71 - elapsedSeconds * 0.9)
+                    * Math.cos(i * 0.23 + elapsedSeconds * 0.2);
             double height = 2 + envelope * (2 + 5 * breath + 3 * ripple);
             Line bar = bars.get(i);
             bar.setStartY(COMMUNICATION_BASELINE - height / 2);
             bar.setEndY(COMMUNICATION_BASELINE + height / 2);
-            bar.setOpacity(0.19 + envelope * (0.33 + 0.23 * breath + 0.10 * ripple));
+            bar.setOpacity(0.10 + envelope * (0.19 + 0.10 * breath + 0.06 * ripple));
         }
+    }
+
+    private void updateRotors() {
+        for (Rotor rotor : rotors) {
+            rotor.rotate.setAngle(rotor.amplitude * Math.sin(2 * Math.PI * elapsedSeconds / rotor.period + rotor.phase));
+        }
+    }
+
+    private void updateInputWave() {
+        double time = elapsedSeconds * WAVE_RAD_PER_SECOND;
+        for (int i = 0; i <= WAVE_POINTS; i++) {
+            double envelope = Math.sin(Math.PI * i / WAVE_POINTS);
+            double signal = Math.sin(time + i * 0.52) * 0.68 + Math.sin(time * 1.7 + i * 0.23);
+            double y = WAVE_BASELINE + signal * envelope * WAVE_AMPLITUDE;
+            PathElement element = inputWave.getElements().get(i);
+            if (element instanceof MoveTo move) {
+                move.setY(y);
+            } else if (element instanceof LineTo line) {
+                line.setY(y);
+            }
+        }
+    }
+
+    private void updateExecuteAura() {
+        double pulse = 0.5 + 0.5 * Math.sin(elapsedSeconds * AURA_RAD_PER_SECOND);
+        executeAura.setOpacity(0.10 + 0.14 * pulse);
+    }
+
+    /** Exponential smoothing, like the core's reactive signals, instead of jumping with the cursor. */
+    private void smoothPointerHalo(double delta) {
+        if (delta <= 0 || haloTarget == null) {
+            return;
+        }
+        double alpha = 1 - Math.exp(-delta / POINTER_SMOOTHING_SECONDS);
+        pointerHalo.setCenterX(pointerHalo.getCenterX() + (haloTarget.getX() - pointerHalo.getCenterX()) * alpha);
+        pointerHalo.setCenterY(pointerHalo.getCenterY() + (haloTarget.getY() - pointerHalo.getCenterY()) * alpha);
+        pointerHalo.setOpacity(pointerHalo.getOpacity() + (haloTargetOpacity - pointerHalo.getOpacity()) * alpha);
     }
 
     /**
@@ -465,11 +587,16 @@ final class AresKeyboardTraceLayer extends Group {
     }
 
     private Path etch(double opacity, PathElement... elements) {
+        Path path = etchPath(opacity, elements);
+        getChildren().add(path);
+        return path;
+    }
+
+    private static Path etchPath(double opacity, PathElement... elements) {
         Path path = path(elements);
         path.setStroke(ETCH);
         path.setStrokeWidth(0.45);
-        path.setOpacity(opacity);
-        getChildren().add(path);
+        path.setOpacity(opacity * ENGRAVING_SCALE);
         return path;
     }
 
@@ -539,40 +666,43 @@ final class AresKeyboardTraceLayer extends Group {
     private record Glimmer(Group light, double first, double interval, long seed, double peak) {
     }
 
+    private record Rotor(Rotate rotate, double amplitude, double period, double phase) {
+    }
+
     private static final class LightTrail {
         private final Group light;
         private final Path halo;
         private final Path core;
-        private final Circle spark;
         private final List<Point2D> samples = new ArrayList<>();
-        private final double[] distances = new double[49];
         private final double length;
-        private final double dashLength;
+        private final double haloDash;
+        private final double coreDash;
         private final double first;
         private final double interval;
         private final long seed;
         private double triggeredAt = Double.NEGATIVE_INFINITY;
 
-        private LightTrail(Group light, Path halo, Path core, Circle spark, DoubleFunction<Point2D> pointAt,
+        private LightTrail(Group light, Path halo, Path core, DoubleFunction<Point2D> pointAt,
                            double first, double interval, long seed) {
             this.light = light;
             this.halo = halo;
             this.core = core;
-            this.spark = spark;
             this.first = first;
             this.interval = interval;
             this.seed = seed;
-            for (int i = 0; i < distances.length; i++) {
-                Point2D point = pointAt.apply(i / (double) (distances.length - 1));
-                samples.add(point);
+            double total = 0;
+            for (int i = 0; i < 49; i++) {
+                Point2D point = pointAt.apply(i / 48.0);
                 if (i > 0) {
-                    distances[i] = distances[i - 1] + point.distance(samples.get(i - 1));
+                    total += point.distance(samples.get(i - 1));
                 }
+                samples.add(point);
             }
-            length = distances[distances.length - 1];
-            dashLength = Math.clamp(length * 0.18, 12, 42);
-            halo.getStrokeDashArray().setAll(dashLength, length + dashLength * 2);
-            core.getStrokeDashArray().setAll(dashLength, length + dashLength * 2);
+            length = total;
+            haloDash = Math.clamp(length * 0.30, 20, 70);
+            coreDash = Math.clamp(length * 0.14, 10, 30);
+            halo.getStrokeDashArray().setAll(haloDash, length + haloDash * 2);
+            core.getStrokeDashArray().setAll(coreDash, length + haloDash * 2);
         }
 
         private double distanceTo(Point2D position) {
@@ -581,18 +711,6 @@ final class AresKeyboardTraceLayer extends Group {
                 nearest = Math.min(nearest, position.distance(sample));
             }
             return nearest;
-        }
-
-        private Point2D pointAtDistance(double distance) {
-            for (int i = 1; i < distances.length; i++) {
-                if (distance <= distances[i]) {
-                    Point2D start = samples.get(i - 1);
-                    Point2D end = samples.get(i);
-                    double t = (distance - distances[i - 1]) / (distances[i] - distances[i - 1]);
-                    return start.add(end.subtract(start).multiply(t));
-                }
-            }
-            return samples.get(samples.size() - 1);
         }
     }
 

@@ -2,6 +2,7 @@ package com.fuad.presentation.keyboard;
 
 import com.fuad.pipeline.VoiceInputController;
 import com.fuad.presentation.JavaFxRuntime;
+import com.fuad.presentation.touch.TouchActionHandler;
 import javafx.animation.FadeTransition;
 import javafx.animation.PauseTransition;
 import javafx.geometry.Rectangle2D;
@@ -31,6 +32,7 @@ public final class AresKeyboardOverlay implements AutoCloseable {
     private final VoiceInputController input;
     private final Runnable focusDeck;
     private final AutoCloseable subscription;
+    private final TouchActionHandler touchActionHandler;
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private Stage stage;
     private AresKeyboardView visual;
@@ -40,20 +42,24 @@ public final class AresKeyboardOverlay implements AutoCloseable {
     private boolean hovering;
 
     public AresKeyboardOverlay(JavaFxRuntime runtime, VoiceInputController input) {
-        this(runtime, input, null);
+        this(runtime, input, null, TouchActionHandler.unavailable());
     }
 
     public AresKeyboardOverlay(JavaFxRuntime runtime, VoiceInputController input, Runnable focusDeck) {
+        this(runtime, input, focusDeck, TouchActionHandler.unavailable());
+    }
+
+    public AresKeyboardOverlay(JavaFxRuntime runtime, VoiceInputController input, Runnable focusDeck, TouchActionHandler touchActionHandler) {
         this.runtime = Objects.requireNonNull(runtime);
         this.input = Objects.requireNonNull(input);
         this.focusDeck = focusDeck;
+        this.touchActionHandler = Objects.requireNonNull(touchActionHandler);
 
         runtime.runAndWait(this::createStage);
         subscription = input.subscribe(b -> onMuteChange());
         onMuteChange();
     }
 
-    /** Called on the JavaFX thread when the user explicitly moves to the Command Deck. */
     public void yieldToDeck(Rectangle2D deckBounds) {
         Objects.requireNonNull(deckBounds);
         if (closed.get() || !stage.isShowing()) {
@@ -95,6 +101,10 @@ public final class AresKeyboardOverlay implements AutoCloseable {
         });
     }
 
+    AresKeyboardView visual() {
+        return visual;
+    }
+
     private void createStage() {
         Rectangle2D primary = Screen.getPrimary().getVisualBounds();
         double scale = Math.min(1, Math.min(MAX_WIDTH / AresKeyboardView.WIDTH,
@@ -102,7 +112,7 @@ public final class AresKeyboardOverlay implements AutoCloseable {
                         (primary.getHeight() - EDGE_MARGIN * 2) / AresKeyboardView.HEIGHT)));
         double width = AresKeyboardView.WIDTH * scale;
         double height = AresKeyboardView.HEIGHT * scale;
-        visual = new AresKeyboardView(() -> input.setMuted(false), focusDeck);
+        visual = new AresKeyboardView(() -> input.setMuted(false), focusDeck, touchActionHandler);
         visual.getTransforms().add(new Scale(scale, scale, 0, 0));
 
         root = new Pane(visual);
