@@ -48,9 +48,9 @@ public sealed interface TouchActionRequest permits TouchActionRequest.Query, Tou
         }
     }
 
-    record Shortcut(ShortcutType shorcut) implements TouchActionRequest {
+    record Shortcut(ShortcutType shortcut) implements TouchActionRequest {
         public Shortcut {
-            Objects.requireNonNull(shorcut);
+            Objects.requireNonNull(shortcut);
         }
     }
 

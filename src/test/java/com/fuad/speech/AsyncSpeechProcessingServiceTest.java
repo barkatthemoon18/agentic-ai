@@ -145,6 +145,60 @@ class AsyncSpeechProcessingServiceTest {
         }
     }
 
+    @Test
+    void directTurnRejectsIfAnotherTurnSuspendsDuringAudioReservation() throws Exception {
+        CountDownLatch reserveAudio = new CountDownLatch(1);
+        CountDownLatch continueReservation = new CountDownLatch(1);
+        CountDownLatch suspend = new CountDownLatch(1);
+        AtomicInteger reservations = new AtomicInteger();
+        try (Fixture fixture = new Fixture(true, () -> {
+            if (reservations.incrementAndGet() == 2) {
+                reserveAudio.countDown();
+                await(continueReservation);
+            }
+        })) {
+            ChoiceRequest request = choice();
+            CompletableFuture<InteractionResult<String>> selected = new CompletableFuture<>();
+            when(fixture.interaction.request(request)).thenReturn(selected);
+            try {
+                assertTrue(fixture.service.submitDirectTurn("choose application", () -> {
+                    await(suspend);
+                    return new AssistantTurn.AwaitingInteraction<>(request, result -> completed("selected"));
+                }));
+                var competing = new FutureTask<>(() -> fixture.service.submitDirectTurn("competing turn",
+                        () -> fail("A rejected direct turn must not run")));
+                Thread.ofVirtual().start(competing);
+                await(reserveAudio);
+
+                suspend.countDown();
+                fixture.awaitFinish();
+                continueReservation.countDown();
+                assertFalse(competing.get(3, TimeUnit.SECONDS));
+                fixture.awaitFinish();
+                assertTrue(fixture.audio.canListen());
+                verifyNoInteractions(fixture.output);
+
+                selected.complete(InteractionResult.submitted(request, "one", InputModality.TOUCH));
+                assertEquals("selected", fixture.awaitOutput().text());
+                fixture.awaitFinish();
+            }
+            finally {
+                suspend.countDown();
+                continueReservation.countDown();
+            }
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+        }
+        catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
     private static AssistantExecutionResult result(String text) {
         return new AssistantExecutionResult(new AssistantResult(text), ConversationPolicy.KEEP_OPEN, Capability.OS_COMMAND);
     }
@@ -165,16 +219,28 @@ class AsyncSpeechProcessingServiceTest {
         private final SttEngine stt = mock(SttEngine.class);
         private final AssistantOutputCoordinator output = mock(AssistantOutputCoordinator.class);
         private final InteractionService interaction = mock(InteractionService.class);
-        private final AudioPipeline audio = new AudioPipeline(mock(TtsEngine.class), mock(AudioPlaybackService.class), null,
-                new AssistantAudioController()) {
-            @Override public synchronized void finishProcessing() {
-                super.finishProcessing();
-                finishes.add(true);
-            }
-        };
+        private final AudioPipeline audio;
         private final SpeechProcessingService service;
 
         Fixture(boolean withInteraction) {
+            this(withInteraction, () -> { });
+        }
+
+        Fixture(boolean withInteraction, Runnable beforeReservation) {
+            audio = new AudioPipeline(mock(TtsEngine.class), mock(AudioPlaybackService.class), null,
+                    new AssistantAudioController()) {
+                @Override
+                public boolean beginProcessing() {
+                    beforeReservation.run();
+                    return super.beginProcessing();
+                }
+
+                @Override
+                public synchronized void finishProcessing() {
+                    super.finishProcessing();
+                    finishes.add(true);
+                }
+            };
             doAnswer(invocation -> {
                 outputs.add(new Output(((AssistantResult) invocation.getArgument(0)).text(), Thread.currentThread().getName()));
                 return null;

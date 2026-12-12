@@ -153,6 +153,11 @@ public class SpeechProcessingService implements SpeechSegmentListener, AutoClose
         if (!audioPipeline.beginProcessing()) {
             return false;
         }
+        // The previous turn can suspend for an interaction before releasing the audio reservation.
+        if (pendingTurn.get()) {
+            audioPipeline.finishProcessing();
+            return false;
+        }
         try {
             executorService.execute(() -> processDirectTurn(userText, turnSupplier));
             return true;

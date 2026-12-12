@@ -48,6 +48,7 @@ public final class AresApplication {
             var tools = presentation.createTools(cleanup);
             var mediaController = media.create(cleanup);
             var touchActions = new DeferredTouchActionHandler();
+            cleanup.register(ResourceCleanup.Resource.TOUCH_ACTIONS, touchActions);
             var visuals = presentation.create(new PresentationBootstrap.Inputs(os.catalogSessions(), audioResources,
                     tools, mediaController, touchActions), cleanup);
             var interaction = presentation.createInteraction(visuals, tools, cleanup);
@@ -61,6 +62,7 @@ public final class AresApplication {
             var voice = audio.createVoice(cleanup, audioResources, assistantComponents, visuals, interaction,
                     mediaController, activity);
             presentation.bindTools(tools, interaction, voice.speechProcessor(), assistantComponents.pipeline(), os.skill());
+            presentation.bindTouch(touchActions, tools.actions(), os.safetyGuard());
             VoiceRuntimeCoordinator voiceRuntime = new VoiceRuntimeCoordinator(modelRuntime, status,
                     visuals.visualOutput(), voice.starts());
             cleanup.register(ResourceCleanup.Resource.MODEL_RUNTIME, voiceRuntime);

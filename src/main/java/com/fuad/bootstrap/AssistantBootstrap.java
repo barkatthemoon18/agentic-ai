@@ -56,7 +56,8 @@ import java.nio.file.Path;
 import java.util.Map;
 
 final class AssistantBootstrap {
-    record OsComponents(OpenAIClient localClient, OsCommandSkill skill, CatalogSessionStore catalogSessions) { }
+    record OsComponents(OpenAIClient localClient, OsCommandSkill skill, CatalogSessionStore catalogSessions,
+                        OsCommandSafetyGuard safetyGuard) { }
     record AssistantComponents(AssistantPipeline pipeline, ActivationDetector activation,
                                UtteranceClassifier utterances) { }
 
@@ -78,7 +79,7 @@ final class AssistantBootstrap {
         OsCommandSkill osCommandSkill = new OsCommandSkill(
                 osCommandParser, applicationRegistry, applicationController, safetyGuard, catalogSessions);
 
-        return new OsComponents(localAiClient, osCommandSkill, catalogSessions);
+        return new OsComponents(localAiClient, osCommandSkill, catalogSessions, safetyGuard);
     }
 
     AssistantComponents create(OsComponents os, LmStudioStartupCoordinator modelRuntime,

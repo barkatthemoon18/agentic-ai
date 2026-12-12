@@ -16,11 +16,13 @@ import javafx.scene.AccessibleRole;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
 import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.control.TextField;
 import javafx.scene.control.Tooltip;
 import javafx.scene.effect.DropShadow;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
 import javafx.scene.paint.*;
@@ -28,6 +30,7 @@ import javafx.scene.shape.*;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
 import javafx.scene.text.Text;
+import javafx.stage.Window;
 import javafx.util.Duration;
 
 import java.util.HashMap;
@@ -63,8 +66,11 @@ public final class AresKeyboardView extends Pane {
             "mcp-deck", "mcp-unmute", "mcp-weather", "mcp-dj", "mcp-stub");
 
     private enum Mode { QUERY, MEDIA, FILES, SYSTEM }
+    private enum ExecutionIntent { QUERY, MEDIA, FILES, SYSTEM, MCP_CATALOG }
+    private record Suggestion(String text, ExecutionIntent intent) { }
 
     private Mode mode = Mode.QUERY;
+    private ExecutionIntent executionIntent = ExecutionIntent.QUERY;
     private String query = "";
     private String feedbackMessage = "";
     private int selectedAction;
@@ -259,9 +265,12 @@ public final class AresKeyboardView extends Pane {
                         switch (shortcut) {
                             case 0 -> unmute();
                             case 1 -> focusDeck();
-                            case 2 -> prepareShortcut("weather", Mode.QUERY, "Clima en Talca", "CLIMA / WEATHER // consulta preparada");
-                            case 3 -> prepareShortcut("dj", Mode.MEDIA, "Buscar en TIDAL", "DJ / TIDAL // música");
-                            case 4 -> prepareShortcut("stub", Mode.SYSTEM, "Ver integraciones MCP", "MCP STUB // integraciones");
+                            case 2 -> prepareShortcut("weather", Mode.QUERY, ExecutionIntent.QUERY,
+                                    "Clima en Talca", "CLIMA / WEATHER // consulta preparada");
+                            case 3 -> prepareShortcut("dj", Mode.MEDIA, ExecutionIntent.MEDIA,
+                                    "Buscar en TIDAL", "DJ / TIDAL // música");
+                            case 4 -> prepareShortcut("stub", Mode.SYSTEM, ExecutionIntent.MCP_CATALOG,
+                                    "Ver integraciones MCP", "MCP STUB // integraciones");
                             default -> throw new IllegalStateException("Unknown MCP shortcut");
                         }
                     });
@@ -283,7 +292,11 @@ public final class AresKeyboardView extends Pane {
         }
         addButton("nav-focus", new Circle(HUB_X, HUB_Y, 22),
                 new Group(AresKeyboardIcons.icon("FOCUS", 20, ICON_REST)), new Point2D(HUB_X, HUB_Y), false,
-                () -> { queryField.requestFocus(); queryField.positionCaret(query.length()); });
+                () -> {
+                    focusQueryWindow();
+                    queryField.requestFocus();
+                    queryField.positionCaret(query.length());
+                });
     }
 
     private void drawInput() {
@@ -297,7 +310,7 @@ public final class AresKeyboardView extends Pane {
             case QUERY -> "Escribe una consulta…";
             case MEDIA -> "Busca música…";
             case FILES -> "Busca un archivo…";
-            case SYSTEM -> "Aplicación o comando…";
+            case SYSTEM -> previewMode ? "Aplicación o comando…" : "Nombre de la aplicación…";
         });
         queryField.setFont(Font.font("JetBrains Mono", 16));
         queryField.setStyle("-fx-background-color: transparent; -fx-background-insets: 0; "
@@ -307,6 +320,11 @@ public final class AresKeyboardView extends Pane {
         queryField.setManaged(false);
         queryField.resizeRelocate(344, 115, 326, 36);
         queryField.textProperty().addListener((observable, previous, next) -> query = next);
+        queryField.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            if (event.getButton() == MouseButton.PRIMARY) {
+                focusQueryWindow();
+            }
+        });
         queryField.setOnAction(event -> {
             traces.pulseAt(new Point2D(497, 202));
             execute();
@@ -321,6 +339,17 @@ public final class AresKeyboardView extends Pane {
             }
         });
         getChildren().add(queryField);
+    }
+
+    private void focusQueryWindow() {
+        Scene scene = getScene();
+        if (previewMode || scene == null) {
+            return;
+        }
+        Window window = scene.getWindow();
+        if (window != null && window.isShowing() && !window.isFocused()) {
+            window.requestFocus();
+        }
     }
 
     private void drawExecute() {
@@ -366,12 +395,24 @@ public final class AresKeyboardView extends Pane {
         }
     }
 
-    private String[] suggestions() {
+    private List<Suggestion> suggestions() {
         return switch (mode) {
-            case QUERY -> new String[]{"Buscar en Google", "Buscar en TIDAL", "Abrir descargas", "Ejecutar comando"};
-            case MEDIA -> new String[]{"Mi música en TIDAL", "Jazz para trabajar", "Álbumes favoritos", "Mi playlist diaria"};
-            case FILES -> new String[]{"Abrir descargas", "Mis documentos", "Archivos recientes", "Buscar un archivo"};
-            case SYSTEM -> new String[]{"Abrir navegador", "Abrir terminal", "Configuración", "Estado del sistema"};
+            case QUERY -> List.of(new Suggestion("Buscar en Google", ExecutionIntent.QUERY),
+                    new Suggestion("Buscar en TIDAL", ExecutionIntent.MEDIA),
+                    new Suggestion("Abrir descargas", ExecutionIntent.FILES),
+                    new Suggestion("Ejecutar comando", ExecutionIntent.QUERY));
+            case MEDIA -> List.of(new Suggestion("Mi música en TIDAL", ExecutionIntent.MEDIA),
+                    new Suggestion("Jazz para trabajar", ExecutionIntent.MEDIA),
+                    new Suggestion("Álbumes favoritos", ExecutionIntent.MEDIA),
+                    new Suggestion("Mi playlist diaria", ExecutionIntent.MEDIA));
+            case FILES -> List.of(new Suggestion("Abrir descargas", ExecutionIntent.FILES),
+                    new Suggestion("Mis documentos", ExecutionIntent.FILES),
+                    new Suggestion("Archivos recientes", ExecutionIntent.FILES),
+                    new Suggestion("Buscar un archivo", ExecutionIntent.FILES));
+            case SYSTEM -> List.of(new Suggestion("Abrir navegador", ExecutionIntent.SYSTEM),
+                    new Suggestion("Abrir terminal", ExecutionIntent.SYSTEM),
+                    new Suggestion("Configuración", ExecutionIntent.QUERY),
+                    new Suggestion("Estado del sistema", ExecutionIntent.QUERY));
         };
     }
 
@@ -457,6 +498,12 @@ public final class AresKeyboardView extends Pane {
     private void selectAction(int index) {
         selectedAction = Math.floorMod(index, 4);
         mode = Mode.values()[selectedAction];
+        executionIntent = switch (mode) {
+            case QUERY -> ExecutionIntent.QUERY;
+            case MEDIA -> ExecutionIntent.MEDIA;
+            case FILES -> ExecutionIntent.FILES;
+            case SYSTEM -> ExecutionIntent.SYSTEM;
+        };
         selectedShortcut = "";
         feedbackMessage = "Acción seleccionada // " + ACTION_NAMES[selectedAction].replace('\n', ' ');
         render();
@@ -481,10 +528,12 @@ public final class AresKeyboardView extends Pane {
         }
     }
 
-    private void prepareShortcut(String shortcut, Mode context, String defaultQuery, String message) {
+    private void prepareShortcut(String shortcut, Mode context, ExecutionIntent intent, String defaultQuery,
+                                 String message) {
         mode = context;
         selectedAction = context.ordinal();
         selectedShortcut = shortcut;
+        executionIntent = intent;
         if (query.isBlank()) setQuery(defaultQuery);
         feedbackMessage = message;
         render();
@@ -493,12 +542,13 @@ public final class AresKeyboardView extends Pane {
     }
 
     private void chooseSuggestion(int index) {
-        String value = suggestions()[index];
+        Suggestion suggestion = suggestions().get(index);
         if (mode == Mode.QUERY) {
             selectedAction = index;
             mode = Mode.values()[index];
         }
-        setQuery(value);
+        executionIntent = suggestion.intent();
+        setQuery(suggestion.text());
         feedbackMessage = "Sugerencia lista · pulsa Play";
         render();
         queryField.requestFocus();
@@ -506,7 +556,6 @@ public final class AresKeyboardView extends Pane {
     }
 
     private void execute() {
-        final boolean accepted;
         String text = query.strip();
 
         if (text.isEmpty()) {
@@ -521,30 +570,39 @@ public final class AresKeyboardView extends Pane {
             return;
         }
 
-        TouchActionRequest.Query request = new TouchActionRequest.Query(text, queryContext());
+        final TouchActionRequest request;
         try {
-            accepted = touchActionHandler.submit(request);
+            request = createRequest(text);
         }
-        catch (RuntimeException e) {
-            feedbackMessage = "No se pudo enviar la solicitud";
+        catch (IllegalArgumentException e) {
+            feedbackMessage = "La consulta es demasiado larga";
             updateFeedback();
             return;
         }
-        feedbackMessage = accepted ? "Solicitud aceptada // " + TARGETS[selectedAction] : "Touch Pipeline // no disponible";
+
+        try {
+            boolean accepted = touchActionHandler.submit(request);
+            feedbackMessage = accepted ? "Solicitud aceptada // " + TARGETS[selectedAction] : "Solicitud no aceptada";
+        }
+        catch (RuntimeException e) {
+            feedbackMessage = "No se pudo enviar la solicitud";
+        }
         updateFeedback();
     }
 
-    private TouchActionRequest.QueryContext queryContext() {
-        return switch (mode) {
-            case QUERY -> TouchActionRequest.QueryContext.QUERY;
-            case MEDIA -> TouchActionRequest.QueryContext.MEDIA;
-            case FILES -> TouchActionRequest.QueryContext.FILES;
-            case SYSTEM -> TouchActionRequest.QueryContext.SYSTEM;
+    private TouchActionRequest createRequest(String text) {
+        return switch (executionIntent) {
+            case QUERY -> new TouchActionRequest.Query(text, TouchActionRequest.QueryContext.QUERY);
+            case MEDIA -> new TouchActionRequest.Query(text, TouchActionRequest.QueryContext.MEDIA);
+            case FILES -> new TouchActionRequest.Query(text, TouchActionRequest.QueryContext.FILES);
+            case SYSTEM -> new TouchActionRequest.Query(text, TouchActionRequest.QueryContext.SYSTEM);
+            case MCP_CATALOG -> new TouchActionRequest.Shortcut(TouchActionRequest.ShortcutType.MCP_CATALOG);
         };
     }
 
     private void home() {
         mode = Mode.QUERY;
+        executionIntent = ExecutionIntent.QUERY;
         selectedAction = 0;
         selectedShortcut = "";
         query = "";
@@ -662,7 +720,7 @@ public final class AresKeyboardView extends Pane {
                 if (id.equals("action-" + ACTION_IDS[i])) return ACTION_NAMES[i].replace('\n', ' ');
             }
         }
-        if (id.startsWith("suggestion-")) return suggestions()[Integer.parseInt(id.substring(11))];
+        if (id.startsWith("suggestion-")) return suggestions().get(Integer.parseInt(id.substring(11))).text();
         if (id.startsWith("model-toggle-")) {
             int model = Integer.parseInt(id.substring(13));
             return (activeModel == model ? "Detener " : "Activar ") + MODEL_NAMES[model]

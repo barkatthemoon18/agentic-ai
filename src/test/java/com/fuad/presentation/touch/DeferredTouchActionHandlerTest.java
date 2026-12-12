@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.*;
@@ -91,6 +92,9 @@ class DeferredTouchActionHandlerTest {
 
         deferredHandler.unbind();
         assertFalse(deferredHandler.submit(request));
+
+        deferredHandler.bind(delegate);
+        assertTrue(deferredHandler.submit(request));
     }
 
     @Test
@@ -110,6 +114,63 @@ class DeferredTouchActionHandlerTest {
     void submitNullThrowsEvenWhenBound() {
         deferredHandler.bind(req -> true);
         assertThrows(NullPointerException.class, () -> deferredHandler.submit(null));
+    }
+
+    @Test
+    void closeIsTerminalAndIdempotent() {
+        deferredHandler.bind(request -> true);
+        deferredHandler.close();
+        deferredHandler.close();
+        deferredHandler.unbind();
+
+        var request = new TouchActionRequest.Query("Firefox", TouchActionRequest.QueryContext.SYSTEM);
+        assertFalse(deferredHandler.submit(request));
+        assertThrows(IllegalStateException.class, () -> deferredHandler.bind(ignored -> true));
+    }
+
+    @Test
+    void closeRejectsNewAdmissionsAndDrainsAnAdmissionAlreadyInProgress() throws Exception {
+        var request = new TouchActionRequest.Query("Firefox", TouchActionRequest.QueryContext.SYSTEM);
+        CountDownLatch admitting = new CountDownLatch(1);
+        CountDownLatch finishAdmission = new CountDownLatch(1);
+        IllegalStateException delegateFailure = new IllegalStateException("admission failed");
+        deferredHandler.bind(ignored -> {
+            admitting.countDown();
+            try {
+                assertTrue(finishAdmission.await(5, TimeUnit.SECONDS));
+            }
+            catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+            throw delegateFailure;
+        });
+
+        var inFlight = new FutureTask<>(() -> deferredHandler.submit(request));
+        Thread.ofVirtual().start(inFlight);
+        Thread closing = Thread.ofVirtual().unstarted(deferredHandler::close);
+        try {
+            assertTrue(admitting.await(3, TimeUnit.SECONDS));
+            closing.start();
+            assertTimeoutPreemptively(Duration.ofSeconds(3), () -> {
+                while (closing.getState() != Thread.State.WAITING) {
+                    assertTrue(closing.isAlive(), "Close must wait for the reserved admission");
+                    Thread.sleep(1);
+                }
+            });
+            assertTimeoutPreemptively(Duration.ofSeconds(3), () -> {
+                assertFalse(deferredHandler.submit(request));
+                assertThrows(IllegalStateException.class, () -> deferredHandler.bind(ignored -> true));
+            });
+        }
+        finally {
+            finishAdmission.countDown();
+            closing.join(3000);
+        }
+        assertFalse(closing.isAlive());
+        assertSame(delegateFailure, assertThrows(ExecutionException.class,
+                () -> inFlight.get(3, TimeUnit.SECONDS)).getCause());
+        assertFalse(deferredHandler.submit(request));
     }
 
     @Test

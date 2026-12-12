@@ -1,6 +1,7 @@
 package com.fuad.bootstrap;
 
 import com.fuad.assistant.skills.os.CatalogSessionStore;
+import com.fuad.assistant.skills.os.OsCommandSafetyGuard;
 import com.fuad.assistant.skills.os.OsCommandSkill;
 import com.fuad.enums.Capability;
 import com.fuad.interaction.DefaultInteractionService;
@@ -28,8 +29,11 @@ import com.fuad.presentation.media.MediaWorkspaceController;
 import com.fuad.presentation.tools.DeferredMoreToolsHandler;
 import com.fuad.presentation.tools.DeferredToolsActionHandler;
 import com.fuad.presentation.tools.MoreToolsBrowser;
+import com.fuad.presentation.tools.ToolsActionHandler;
 import com.fuad.presentation.tools.ToolsWorkspaceConfig;
 import com.fuad.presentation.tools.ToolsWorkspaceConfigLoader;
+import com.fuad.presentation.touch.DeferredTouchActionHandler;
+import com.fuad.presentation.touch.TouchActionDispatcher;
 import com.fuad.presentation.touch.TouchActionHandler;
 import com.fuad.speech.SpeechProcessingService;
 import com.fuad.telemetry.gpu.nvidia.NvidiaGpuTelemetryProvider;
@@ -158,5 +162,9 @@ final class PresentationBootstrap {
                 () -> assistant.processDirectTurn(Capability.OS_COMMAND,
                         () -> os.executionAction(request.action(), request.target()))));
         tools.more().bind(interaction.moreTools()::open);
+    }
+
+    void bindTouch(DeferredTouchActionHandler touch, ToolsActionHandler tools, OsCommandSafetyGuard safetyGuard) {
+        touch.bind(new TouchActionDispatcher(tools, safetyGuard));
     }
 }

@@ -118,7 +118,7 @@ class TouchActionRequestTest {
         @EnumSource(TouchActionRequest.ShortcutType.class)
         void shouldCreateShortcutForEveryType(TouchActionRequest.ShortcutType type) {
             TouchActionRequest.Shortcut shortcut = new TouchActionRequest.Shortcut(type);
-            assertEquals(type, shortcut.shorcut());
+            assertEquals(type, shortcut.shortcut());
         }
 
         @Test
@@ -230,7 +230,7 @@ class TouchActionRequestTest {
             return switch (request) {
                 case TouchActionRequest.Query q -> "QUERY: " + q.text();
                 case TouchActionRequest.QuickAction qa -> "QUICK_ACTION: " + qa.action();
-                case TouchActionRequest.Shortcut sc -> "SHORTCUT: " + sc.shorcut();
+                case TouchActionRequest.Shortcut sc -> "SHORTCUT: " + sc.shortcut();
                 case TouchActionRequest.ModelControl mc -> "MODEL: " + mc.modelId() + "/" + mc.operation();
             };
         }
